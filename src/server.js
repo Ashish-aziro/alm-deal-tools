@@ -15,6 +15,7 @@ import { runChanges } from './changes.js';
 import { createCustomerDraft, deliverDemoEmails, fileEmails, notifyTeam, readInbox, resetDemo } from './inbox.js';
 import { readLiveData } from './live.js';
 import { appendRecords, readRecords, updateRecords } from './records.js';
+import { safeJson } from './text.js';
 
 const MAX_BODY = 1024 * 1024;
 const PATHS = ['/mcp', '/alm/mcp']; // the second one lets it share a host with other MCP servers
@@ -25,7 +26,8 @@ const tag = text('Plus-address tag of the deals inbox, e.g. alm-deals');
 
 // Inputs are plain strings (JSON text where a list is needed): Apex converts MCP schemas unreliably.
 export const TOOLS = {
-  read_live_data: { run: readLiveData, schema: { workbook_id: book, tabs: text('Comma-separated tab names; empty = all').optional(), label_root: root, inbox_tag: tag,
+  // The word in front stops Apex from re-reading the text as an object, which would undo safeJson.
+  read_live_data: { run: async (auth, args) => `DATA ${safeJson(await readLiveData(auth, args))}`, schema: { workbook_id: book, tabs: text('Comma-separated tab names; empty = all').optional(), label_root: root, inbox_tag: tag,
     request: text('The request prepared by the flow. When it asks for {"from":"deliver"}, the demo emails are delivered first').optional() },
     description: 'Read the deal records and the deals inbox together, with a version per deal. Can bring in the demo emails first.' },
   apply_changes: { run: runChanges, schema: { workbook_id: book, label_root: root, inbox_tag: tag, changes: text('Text holding {"steps": [{"do": "<tool>", ...}], "reply": "...", "only_if": {"deal", "version"}}') },
@@ -61,7 +63,7 @@ export function buildServer({ auth, limits }) {
           try { args[key] = JSON.parse(args[key]); } catch { throw new Error(`${key} is not valid JSON.`); }
         }
         const out = await t.run(auth, args);
-        return { content: [{ type: 'text', text: typeof out === 'string' ? out : JSON.stringify(out) }] };
+        return { content: [{ type: 'text', text: typeof out === 'string' ? out : safeJson(out) }] };
       } catch (err) {
         return { isError: true, content: [{ type: 'text', text: String(err?.message || err).slice(0, 400) }] };
       }

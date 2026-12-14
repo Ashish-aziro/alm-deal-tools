@@ -5,6 +5,7 @@ import test from 'node:test';
 import { runChanges } from '../src/changes.js';
 import { asksForMail, dealVersions } from '../src/live.js';
 import { startHttp } from '../src/server.js';
+import { safeJson } from '../src/text.js';
 
 const place = { workbook_id: 'b', label_root: 'ALM Deals', inbox_tag: 'alm-deals' };
 const args = (plan) => ({ ...place, changes: `PLAN ${JSON.stringify(plan)}` });
@@ -87,4 +88,13 @@ test('the server also answers on its own path, so it can sit next to others on o
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' })).status;
   assert.deepEqual([await call('/mcp'), await call('/alm/mcp'), await call('/other/mcp')], [200, 200, 404]);
   http.close();
+});
+
+test('answers hold nothing that Apex would rewrite, and still mean the same', () => {
+  const value = { a: 'say "hi" \\ $& $$ {{ $vars.x }} {{{', b: [{ c: { d: '\n\t' } }], '$k"': 1 };
+  const sent = safeJson(value);
+  assert.deepEqual(JSON.parse(sent), value);
+  assert.doesNotMatch(sent, /\\"|\\\\|\$|\{\{/);
+  // What Apex does to it on the way.
+  assert.deepEqual(JSON.parse(sent.replace(/\\(["\\])/g, '$1')), value);
 });
