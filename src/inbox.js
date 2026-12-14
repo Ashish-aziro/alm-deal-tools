@@ -5,6 +5,7 @@ import { clearLogs, readTabs } from './records.js';
 const DEMO_HEADER = 'X-ALM-Demo';
 const IN_FLIGHT = 10;
 const MAX_MESSAGES = 100;
+const SETTLE_MS = 2000;
 const labelSearch = (name) => 'label:' + name.toLowerCase().replace(/[\s/]+/g, '-');
 const decode = (s) => Buffer.from(String(s || ''), 'base64url').toString('utf8');
 
@@ -122,9 +123,24 @@ export function mime({ from, to, subject, text, extra = [] }) {
     Buffer.from(String(text)).toString('base64').replace(/.{76}/g, '$&\r\n')].join('\r\n')).toString('base64url');
 }
 
+// A send that got no answer may still have gone out. Look for its unique mark before trying a second time.
+async function postOnce(api, path, listPath, kind, build) {
+  const mark = `${kind} ${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+  const body = build(`${DEMO_HEADER}: ${mark}`);
+  try { return await api.post(path, body); } catch (e) { if (!e.unanswered) throw e; }
+  await new Promise((done) => setTimeout(done, SETTLE_MS));
+  const list = await api.get(listPath);
+  for (const entry of list.messages || list.drafts || []) {
+    const { payload } = await api.get(`/messages/${entry.message?.id || entry.id}?format=metadata&metadataHeaders=${DEMO_HEADER}`);
+    if (payload?.headers?.some((h) => h.value === mark)) return entry;
+  }
+  return api.post(path, body);
+}
+
 export async function createCustomerDraft(auth, { to, subject, text }) {
   if (!/^[^\s@,;<>]+@[^\s@,;<>]+$/.test(String(to || ''))) throw new ToolError('Give one customer email address.');
-  const draft = await gmail(auth.gmail).post('/drafts', { message: { raw: mime({ to, subject, text, extra: [`${DEMO_HEADER}: draft`] }) } });
+  const draft = await postOnce(gmail(auth.gmail), '/drafts', '/drafts?maxResults=10', 'draft',
+    (mark) => ({ message: { raw: mime({ to, subject, text, extra: [mark] }) } }));
   return { draft_id: draft.id, sent: false };
 }
 
@@ -134,7 +150,8 @@ export async function notifyTeam(auth, { label_root, team, subject, text }) {
   const to = tagged(await mailbox(api), `alm-${team}`); // always the mailbox owner's own plus-address
   const label = `${checkRoot(label_root)}/Notices`;
   const ids = await ensureLabels(api, [label_root, label]);
-  const sent = await api.post('/messages/send', { raw: mime({ to, subject, text, extra: [`${DEMO_HEADER}: notice`] }) });
+  const sent = await postOnce(api, '/messages/send', '/messages?labelIds=SENT&maxResults=10', 'notice',
+    (mark) => ({ raw: mime({ to, subject, text, extra: [mark] }) }));
   await api.post(`/messages/${sent.id}/modify`, { addLabelIds: [ids[label]] });
   return { to, gmail_id: sent.id };
 }

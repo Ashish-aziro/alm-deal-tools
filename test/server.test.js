@@ -51,6 +51,48 @@ test('file_emails validates ids and folders', async () => {
   await assert.rejects(() => fileEmails({ gmail: 't' }, { label_root: 'INBOX/x', items: [] }), /label_root/);
 });
 
+/** Fake Gmail whose first call to `stalls` never answers; `delivered` says whether it went out anyway. */
+function fakeGmail(t, { stalls, delivered = false }) {
+  const sent = [], calls = [];
+  let stalled = false;
+  const reply = (data) => new Response(JSON.stringify(data));
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const path = url.split('/users/me')[1];
+    calls.push(`${init.method} ${path.split('?')[0]}`);
+    const isStall = !stalled && path.startsWith(stalls);
+    const keep = () => sent.push(Buffer.from(JSON.parse(init.body).raw, 'base64url').toString().match(/^X-ALM-Demo: (.+)$/m)[1].trim());
+    if (isStall) { stalled = true; if (delivered) keep(); throw new DOMException('timeout', 'TimeoutError'); }
+    if (path === '/profile') return reply({ emailAddress: 'me@mail.example' });
+    if (path === '/labels') return reply({ labels: [{ name: 'ALM Deals', id: 'a' }, { name: 'ALM Deals/Notices', id: 'b' }] });
+    if (path === '/messages/send') return reply({ id: `m${keep() - 1}` });
+    if (path.startsWith('/messages?labelIds=SENT')) return reply({ messages: sent.map((_, i) => ({ id: `m${i}` })) });
+    if (path.includes('format=metadata')) return reply({ payload: { headers: [{ name: 'X-ALM-Demo', value: sent[Number(path.match(/m(\d+)/)[1])] }] } });
+    return reply({});
+  });
+  return { sent, calls };
+}
+const notice = { label_root: 'ALM Deals', team: 'controller', subject: 'Hi', text: 'x' };
+
+test('a stalled read or label change is simply tried again', async (t) => {
+  const { sent, calls } = fakeGmail(t, { stalls: '/messages/m0/modify' });
+  assert.equal((await notifyTeam({ gmail: 't' }, notice)).gmail_id, 'm0');
+  assert.equal(sent.length, 1);
+  assert.equal(calls.filter((c) => c.endsWith('/modify')).length, 2);
+});
+
+test('a stalled email that did go out is not sent twice', async (t) => {
+  const { sent } = fakeGmail(t, { stalls: '/messages/send', delivered: true });
+  assert.equal((await notifyTeam({ gmail: 't' }, notice)).gmail_id, 'm0');
+  assert.equal(sent.length, 1);
+});
+
+test('a stalled email that did not go out is sent once more', async (t) => {
+  const { sent, calls } = fakeGmail(t, { stalls: '/messages/send' });
+  assert.equal((await notifyTeam({ gmail: 't' }, notice)).gmail_id, 'm0');
+  assert.equal(sent.length, 1);
+  assert.equal(calls.filter((c) => c.endsWith('/send')).length, 2);
+});
+
 test('http: lists tools, refuses to act without tokens', async () => {
   const http = startHttp({ port: 0, host: '127.0.0.1' });
   await once(http, 'listening');

@@ -2,23 +2,35 @@
 export class ToolError extends Error {}
 
 const RETRY_MS = [1500, 5000, 12000, 20000]; // Google quotas are counted per minute
+const STALL_RETRIES = 2;
+const REPEATABLE_MS = 12000;
+const ONCE_MS = 25000;
+// Writes that end in the same state however often they run. Sends, drafts and new rows are not on this list.
+const REPEATABLE_WRITE = /(\/modify|\/batchModify|\/trash|\/values:batch(Update|Clear))$/;
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets';
 
 async function call(token, method, url, body) {
   if (!token) throw new ToolError('No Google access token was sent with this call.');
-  for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, {
-      method,
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(25000),
-    });
-    const text = await res.text();
+  const repeatable = method === 'GET' || REPEATABLE_WRITE.test(url);
+  for (let attempt = 0, stalls = 0; ; attempt++) {
+    let res, text;
+    try {
+      res = await fetch(url, {
+        method,
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(repeatable ? REPEATABLE_MS : ONCE_MS),
+      });
+      text = await res.text();
+    } catch {
+      if (repeatable && stalls++ < STALL_RETRIES) continue;
+      throw Object.assign(new ToolError('Google did not answer in time.'), { unanswered: true });
+    }
     if (res.ok) return text ? JSON.parse(text) : {};
     const limited = res.status === 429 || /rateLimitExceeded|quota exceeded/i.test(text);
-    // A failed send may still have gone out, so server errors are only retried for reads.
-    const temporary = limited || (res.status >= 500 && method === 'GET');
+    // A failed send may still have gone out, so server errors are only retried when repeating is harmless.
+    const temporary = limited || (res.status >= 500 && repeatable);
     if (temporary && attempt < RETRY_MS.length) {
       await new Promise((done) => setTimeout(done, RETRY_MS[attempt]));
       continue;
