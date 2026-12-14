@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Streamable-HTTP MCP server.  POST /mcp   GET /health
-// Stateless and secret-free: callers send their own short-lived Google tokens in two headers,
-//   X-Gmail-Token (gmail.modify)  and  X-Sheets-Token (drive.file or spreadsheets).
-// Without them the tool list can be read but no tool can do anything.
+// Callers either send their own short-lived Google tokens in two headers,
+//   X-Gmail-Token (gmail.modify)  and  X-Sheets-Token (drive.file or spreadsheets),
+// or the demo key in X-ALM-Key, see access.js. Without either, only the tool list can be read.
 import { createServer as createHttpServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 
@@ -10,6 +10,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 
+import { checkLimits, resolveAccess } from './access.js';
 import { createCustomerDraft, deliverDemoEmails, fileEmails, notifyTeam, readInbox, resetDemo } from './inbox.js';
 import { appendRecords, readRecords, updateRecords } from './records.js';
 
@@ -41,11 +42,12 @@ export const TOOLS = {
     description: 'Start the demo over: move demo emails, notices and drafts to the Gmail trash and empty the log tabs.' },
 };
 
-export function buildServer(auth) {
+export function buildServer({ auth, limits }) {
   const server = new McpServer({ name: 'alm-deal-tools', version: '1.0.0' });
   for (const [name, t] of Object.entries(TOOLS)) {
     server.registerTool(name, { description: t.description, inputSchema: t.schema, annotations: { readOnlyHint: !!t.readOnly } }, async (input) => {
       try {
+        checkLimits(limits, input);
         const args = { ...input };
         for (const key of t.json || []) {
           try { args[key] = JSON.parse(args[key]); } catch { throw new Error(`${key} is not valid JSON.`); }
@@ -73,7 +75,7 @@ async function readJson(req) {
 const reply = (res, status, body) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
 const rpcError = (code, message) => ({ jsonrpc: '2.0', error: { code, message }, id: null });
 
-export function startHttp({ port, host }) {
+export function startHttp({ port, host, env = process.env }) {
   const http = createHttpServer(async (req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
     if (path === '/health') return reply(res, 200, { ok: true });
@@ -81,13 +83,13 @@ export function startHttp({ port, host }) {
     if (req.method !== 'POST') return reply(res, 405, rpcError(-32000, 'Method not allowed (stateless server)'));
     try {
       const body = await readJson(req);
-      const server = buildServer({ gmail: req.headers['x-gmail-token'], sheets: req.headers['x-sheets-token'] });
+      const server = buildServer(await resolveAccess(req.headers, env));
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.on('close', () => { transport.close(); server.close(); });
       await server.connect(transport);
       await transport.handleRequest(req, res, body);
     } catch (err) {
-      if (!res.headersSent) reply(res, 400, rpcError(-32700, String(err?.message || err)));
+      if (!res.headersSent) reply(res, err?.status || 400, rpcError(err?.status ? -32001 : -32700, String(err?.message || err)));
     }
   });
   return http.listen(port, host, () => process.stderr.write(`alm-deal-tools on http://${host}:${port}/mcp\n`));
