@@ -13,9 +13,11 @@ import { z } from 'zod';
 import { checkLimits, resolveAccess } from './access.js';
 import { runChanges } from './changes.js';
 import { createCustomerDraft, deliverDemoEmails, fileEmails, notifyTeam, readInbox, resetDemo } from './inbox.js';
+import { readLiveData } from './live.js';
 import { appendRecords, readRecords, updateRecords } from './records.js';
 
 const MAX_BODY = 1024 * 1024;
+const PATHS = ['/mcp', '/alm/mcp']; // the second one lets it share a host with other MCP servers
 const text = (d) => z.string().describe(d);
 const book = text('Google Sheets id of the deal records workbook');
 const root = text('Gmail label that holds the demo, e.g. ALM Deals');
@@ -23,13 +25,11 @@ const tag = text('Plus-address tag of the deals inbox, e.g. alm-deals');
 
 // Inputs are plain strings (JSON text where a list is needed): Apex converts MCP schemas unreliably.
 export const TOOLS = {
-  read_live_data: { run: async (auth, args) => {
-    const [records, inbox] = await Promise.all([readRecords(auth, args), readInbox(auth, args)]);
-    return { records, inbox };
-  }, readOnly: true, schema: { workbook_id: book, tabs: text('Comma-separated tab names; empty = all').optional(), label_root: root, inbox_tag: tag },
-    description: 'Read the deal records and the deals inbox together. Same content as read_deal_records plus read_inbox.' },
-  apply_changes: { run: runChanges, schema: { workbook_id: book, label_root: root, inbox_tag: tag, changes: text('Text holding {"steps": [{"do": "<tool>", ...}]}') },
-    description: 'Carry out a prepared list of changes in order: log rows, status updates, team notices, customer drafts (never sent), email filing, demo reset. Stops at the first problem and reports progress.' },
+  read_live_data: { run: readLiveData, schema: { workbook_id: book, tabs: text('Comma-separated tab names; empty = all').optional(), label_root: root, inbox_tag: tag,
+    request: text('The request prepared by the flow. When it asks for {"from":"deliver"}, the demo emails are delivered first').optional() },
+    description: 'Read the deal records and the deals inbox together, with a version per deal. Can bring in the demo emails first.' },
+  apply_changes: { run: runChanges, schema: { workbook_id: book, label_root: root, inbox_tag: tag, changes: text('Text holding {"steps": [{"do": "<tool>", ...}], "reply": "...", "only_if": {"deal", "version"}}') },
+    description: 'Carry out a prepared list of changes in order: log rows, status updates, team notices, customer drafts (never sent), email filing, demo reset. Stops at the first problem. Can require that a deal is unchanged, and answers in the prepared words once all is done.' },
   read_deal_records: { run: readRecords, readOnly: true, schema: { workbook_id: book, tabs: text('Comma-separated tab names; empty = all').optional() },
     description: 'Read dealership records: deals, bank deposits, trade-in payoffs, titles, documents, CRM, vendor invoices, policy, tasks, approvals.' },
   read_inbox: { run: readInbox, readOnly: true, schema: { label_root: root, inbox_tag: tag },
@@ -60,7 +60,8 @@ export function buildServer({ auth, limits }) {
         for (const key of t.json || []) {
           try { args[key] = JSON.parse(args[key]); } catch { throw new Error(`${key} is not valid JSON.`); }
         }
-        return { content: [{ type: 'text', text: JSON.stringify(await t.run(auth, args)) }] };
+        const out = await t.run(auth, args);
+        return { content: [{ type: 'text', text: typeof out === 'string' ? out : JSON.stringify(out) }] };
       } catch (err) {
         return { isError: true, content: [{ type: 'text', text: String(err?.message || err).slice(0, 400) }] };
       }
@@ -87,7 +88,7 @@ export function startHttp({ port, host, env = process.env }) {
   const http = createHttpServer(async (req, res) => {
     const path = new URL(req.url, 'http://x').pathname;
     if (path === '/health') return reply(res, 200, { ok: true });
-    if (path !== '/mcp') return reply(res, 404, { error: 'not found' });
+    if (!PATHS.includes(path)) return reply(res, 404, { error: 'not found' });
     if (req.method !== 'POST') return reply(res, 405, rpcError(-32000, 'Method not allowed (stateless server)'));
     try {
       const body = await readJson(req);
