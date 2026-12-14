@@ -1,0 +1,22 @@
+{
+  "name": "alm-deal-tools",
+  "version": "1.0.0",
+  "description": "MCP server for a dealership deal-assurance demo: deal records in Google Sheets, the deals inbox in Gmail. Holds no secrets; every call brings its own short-lived Google access tokens.",
+  "type": "module",
+  "main": "src/server.js",
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "license": "MIT"
+}
