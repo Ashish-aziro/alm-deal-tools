@@ -1,6 +1,6 @@
 # alm-deal-tools
 
-MCP server (Streamable HTTP) for a dealership deal-assurance demo with fictional data. `POST /mcp`, `GET /health`.
+MCP server (Streamable HTTP) for a dealership deal-assurance demo with fictional data. `POST /mcp` (or `/alm/mcp`), `GET /health`.
 
 A caller proves itself in one of two ways:
 
@@ -13,3 +13,5 @@ Settings for the demo key, all required, set on the host and never in this repo:
 To cut off everyone who has the key, change `ALM_DEMO_KEY`.
 
 Run: `npm ci && npm start`. Test: `npm test`.
+
+To install it next to other MCP servers on one machine, see [INSTALL.md](INSTALL.md).
