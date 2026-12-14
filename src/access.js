@@ -34,7 +34,7 @@ async function accessToken(env, refresh) {
 
 export async function resolveAccess(headers, settings) {
   const env = Object.fromEntries(['ALM_DEMO_KEY', ...SETTINGS].map((name) => [name, String(settings[name] || '').trim()])); // pasted values
-  const key = headers['x-alm-key'];
+  const key = headers['x-alm-key'] ?? /^Bearer\s+(.*)$/i.exec(headers.authorization || '')?.[1];
   if (key === undefined) return { auth: { gmail: headers['x-gmail-token'], sheets: headers['x-sheets-token'] }, limits: {} };
   if (env.ALM_DEMO_KEY.length < MIN_KEY) throw refuse(503, `Demo-key access is not set up: ALM_DEMO_KEY needs at least ${MIN_KEY} characters.`);
   if (!timingSafeEqual(digest(key), digest(env.ALM_DEMO_KEY))) throw refuse(401, 'The demo key is not valid.');

@@ -6,6 +6,7 @@ const DEMO_HEADER = 'X-ALM-Demo';
 const IN_FLIGHT = 10;
 const MAX_MESSAGES = 100;
 const SETTLE_MS = 2000;
+const INDEX_TRIES = 8;
 const labelSearch = (name) => 'label:' + name.toLowerCase().replace(/[\s/]+/g, '-');
 const decode = (s) => Buffer.from(String(s || ''), 'base64url').toString('utf8');
 
@@ -173,6 +174,11 @@ export async function deliverDemoEmails(auth, args) {
       `Authentication-Results: alm-demo.example; ${verdict}`, `${DEMO_HEADER}: ${r.id}`] });
     return api.post('/messages?internalDateSource=dateHeader', { raw, labelIds: ['INBOX', 'UNREAD', ids[args.label_root]] });
   });
+  // Gmail search needs a moment to list new mail. Wait, so the next read finds all of it.
+  for (let i = 0; i < INDEX_TRIES; i++) {
+    if ((await incoming(api, args)).filter((e) => e.demo).length >= rows.length) break;
+    await new Promise((done) => setTimeout(done, SETTLE_MS));
+  }
   return { delivered: rows.length, already_there: 0 };
 }
 

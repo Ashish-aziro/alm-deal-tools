@@ -2,7 +2,7 @@
 // Streamable-HTTP MCP server.  POST /mcp   GET /health
 // Callers either send their own short-lived Google tokens in two headers,
 //   X-Gmail-Token (gmail.modify)  and  X-Sheets-Token (drive.file or spreadsheets),
-// or the demo key in X-ALM-Key, see access.js. Without either, only the tool list can be read.
+// or the demo key, as a bearer token or in X-ALM-Key, see access.js. Without either, only the tool list can be read.
 import { createServer as createHttpServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 
@@ -11,6 +11,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { z } from 'zod';
 
 import { checkLimits, resolveAccess } from './access.js';
+import { runChanges } from './changes.js';
 import { createCustomerDraft, deliverDemoEmails, fileEmails, notifyTeam, readInbox, resetDemo } from './inbox.js';
 import { appendRecords, readRecords, updateRecords } from './records.js';
 
@@ -22,6 +23,13 @@ const tag = text('Plus-address tag of the deals inbox, e.g. alm-deals');
 
 // Inputs are plain strings (JSON text where a list is needed): Apex converts MCP schemas unreliably.
 export const TOOLS = {
+  read_live_data: { run: async (auth, args) => {
+    const [records, inbox] = await Promise.all([readRecords(auth, args), readInbox(auth, args)]);
+    return { records, inbox };
+  }, readOnly: true, schema: { workbook_id: book, tabs: text('Comma-separated tab names; empty = all').optional(), label_root: root, inbox_tag: tag },
+    description: 'Read the deal records and the deals inbox together. Same content as read_deal_records plus read_inbox.' },
+  apply_changes: { run: runChanges, schema: { workbook_id: book, label_root: root, inbox_tag: tag, changes: text('Text holding {"steps": [{"do": "<tool>", ...}]}') },
+    description: 'Carry out a prepared list of changes in order: log rows, status updates, team notices, customer drafts (never sent), email filing, demo reset. Stops at the first problem and reports progress.' },
   read_deal_records: { run: readRecords, readOnly: true, schema: { workbook_id: book, tabs: text('Comma-separated tab names; empty = all').optional() },
     description: 'Read dealership records: deals, bank deposits, trade-in payoffs, titles, documents, CRM, vendor invoices, policy, tasks, approvals.' },
   read_inbox: { run: readInbox, readOnly: true, schema: { label_root: root, inbox_tag: tag },

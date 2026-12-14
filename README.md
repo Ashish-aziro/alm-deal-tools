@@ -5,7 +5,7 @@ MCP server (Streamable HTTP) for a dealership deal-assurance demo with fictional
 A caller proves itself in one of two ways:
 
 - `X-Gmail-Token` and `X-Sheets-Token`: its own short-lived Google access tokens. No server settings needed.
-- `X-ALM-Key`: the demo key. The server then uses the Google access in its own environment, and the caller can only
+- `Authorization: Bearer <key>` or `X-ALM-Key`: the demo key. The server then uses the Google access in its own environment, and the caller can only
   reach the workbook in `ALM_WORKBOOK_ID` and the "ALM Deals" inbox.
 
 Settings for the demo key, all required, set on the host and never in this repo: `ALM_DEMO_KEY` (24 characters or more),
